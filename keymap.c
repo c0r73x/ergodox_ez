@@ -17,6 +17,10 @@
 
 #if defined(KBD_OS_MACOS)
     #include "keymap_swedish_mac_iso.h"
+    // Type layout symbols ($ ~ @ | [ ] { } \) with Right Option, like AltGr on Linux, so
+    // terminals can keep Left Option as Meta (Contour option_as_alt: left, Alacritty OnlyLeft).
+    #undef A
+    #define A(kc) RALT(kc)
     #define OSMS_AT A(SE_2)
     #undef SE_AT
     #define SE_AT OSMS_AT
@@ -201,7 +205,100 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
 
 };
 
-#define COMBO_NO_TIMER
+// Chordal Hold handedness. A home row mod only becomes a modifier with a key on
+// the other hand (unless held past TAPPING_TERM). Thumb clusters are '*' so
+// Shift-Space, Shift-Enter, LT(NUMP) and Cmd+Space work with either hand.
+const char chordal_hold_layout[MATRIX_ROWS][MATRIX_COLS] PROGMEM = KEYMAP(
+    // left hand
+    'L', 'L', 'L', 'L', 'L', 'L', 'L',
+    'L', 'L', 'L', 'L', 'L', 'L', 'L',
+    'L', 'L', 'L', 'L', 'L', 'L',
+    'L', 'L', 'L', 'L', 'L', 'L', 'L',
+    'L', 'L', 'L', 'L', 'L',
+    '*', '*',
+    '*',
+    '*', '*', '*',
+    // right hand
+    'R', 'R', 'R', 'R', 'R', 'R', 'R',
+    'R', 'R', 'R', 'R', 'R', 'R', 'R',
+         'R', 'R', 'R', 'R', 'R', 'R',
+    'R', 'R', 'R', 'R', 'R', 'R', 'R',
+    'R', 'R', 'R', 'R', 'R',
+    '*', '*',
+    '*',
+    '*', '*', '*'
+);
+
+// Keys that count as "typing a word" (letters incl. å ä ö, apostrophe, punctuation).
+static bool is_typing_key(uint16_t keycode)
+{
+    switch (get_tap_keycode(keycode)) {
+        case KC_A ... KC_Z:
+        case KC_LBRC: // å
+        case KC_QUOT: // ä
+        case KC_SCLN: // ö
+        case KC_SLSH: // -
+        case KC_DOT:
+        case KC_COMM:
+        case APQU:
+            return true;
+    }
+
+    return false;
+}
+
+// Flow Tap: a mod-tap pressed within FLOW_TAP_TERM of the previous key is a tap.
+bool is_flow_tap_key(uint16_t keycode)
+{
+    if ((get_mods() & (MOD_MASK_CG | MOD_BIT_LALT)) != 0) {
+        return false; // a hotkey is being built, let mods work
+    }
+
+    return is_typing_key(keycode) || get_tap_keycode(keycode) == KC_SPC;
+}
+
+uint16_t get_flow_tap_term(uint16_t keycode, keyrecord_t *record, uint16_t prev_keycode)
+{
+    switch (keycode) {
+        case LSFT_T(KC_SPACE):
+        case RSFT_T(KC_ENTER):
+            return 0; // thumb Shift must always be able to hold
+    }
+
+    if (is_flow_tap_key(keycode) && is_flow_tap_key(prev_keycode)) {
+        return FLOW_TAP_TERM;
+    }
+
+    return 0;
+}
+
+// Combos: refuse to *start* a combo right after a letter, so rolls like
+// "th"/"ht" in "the"/"right" or "ue" in "true" never become Shift.
+static uint16_t last_press_time, prev_press_time;
+static uint16_t last_press_keycode = KC_NO, prev_press_keycode = KC_NO;
+
+bool pre_process_record_user(uint16_t keycode, keyrecord_t *record)
+{
+    // Runs before process_combo for each physical event.
+    if (record->event.pressed) {
+        prev_press_time    = last_press_time;
+        prev_press_keycode = last_press_keycode;
+        last_press_time    = record->event.time;
+        last_press_keycode = keycode;
+    }
+
+    return true;
+}
+
+bool combo_should_trigger(uint16_t combo_index, combo_t *combo, uint16_t keycode, keyrecord_t *record)
+{
+    if (!record->event.pressed || combo->state) {
+        return true; // releases, and later keys of a combo already started
+    }
+
+    return !(is_typing_key(prev_press_keycode) &&
+             TIMER_DIFF_16(record->event.time, prev_press_time) < COMBO_IDLE_MS);
+}
 
 const uint16_t PROGMEM rshift_combo[] = {RCTL_T(KC_H), ALT_T(KC_T), COMBO_END};
 const uint16_t PROGMEM lshift_combo[] = {ALT_T(KC_E), CTL_T(KC_U), COMBO_END};
